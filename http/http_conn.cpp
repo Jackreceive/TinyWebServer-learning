@@ -1,5 +1,5 @@
 #include "http_conn.h"
-
+#include "../CGImysql/redis.h"
 #include <mysql/mysql.h>
 #include <fstream>
 
@@ -418,6 +418,11 @@ http_conn::HTTP_CODE http_conn::do_request()
             password[j] = m_string[i];
         password[j] = '\0';
 
+        //修改处
+        Redis *redis =Redis::get_instance();
+        std::string name_str(name);
+        std::string passwd_str(password);
+
         if (*(p + 1) == '3')
         {
             //如果是注册，先检测数据库中是否有重名的
@@ -438,7 +443,10 @@ http_conn::HTTP_CODE http_conn::do_request()
                 m_lock.unlock();
 
                 if (!res)
+                {
                     strcpy(m_url, "/log.html");
+                    redis->set(name_str,passwd_str);
+                }
                 else
                     strcpy(m_url, "/registerError.html");
             }
@@ -449,10 +457,47 @@ http_conn::HTTP_CODE http_conn::do_request()
         //若浏览器端输入的用户名和密码在表中可以查找到，返回1，否则返回0
         else if (*(p + 1) == '2')
         {
-            if (users.find(name) != users.end() && users[name] == password)
-                strcpy(m_url, "/welcome.html");
+            std::string redis_passwd=redis->get(name_str);
+            if(!redis_passwd.empty())
+            {
+                if(redis_passwd==passwd_str)
+                {
+                    strcpy(m_url,"/welcome.html");
+                }
+                else 
+                    strcpy(m_url,"/logError.html");
+            }
             else
-                strcpy(m_url, "/logError.html");
+            {
+                char sql_query[200];
+                sprintf(sql_query, "SELECT passwd FROM user WHERE username='%s'", name);
+                m_lock.lock();
+                int res=mysql_query(mysql,sql_query);
+                MYSQL_RES *result=mysql_store_result(mysql);
+                m_lock.unlock();
+
+                if(res==0&&result&& mysql_num_rows(result)>0)
+                {
+                    MYSQL_ROW row=mysql_fetch_row(result);
+                    std::string db_passwd(row[0]);
+
+                    redis->set(name_str,db_passwd);
+                    if(db_passwd==passwd_str)
+                    {
+                        strcpy(m_url,"/welcome.html");
+                    }
+                    else 
+                        strcpy(m_url,"/logError.html");
+                }
+                else 
+                {
+                    strcpy(m_url,"logError.html");
+                }
+                if(result) mysql_free_result(result);
+            }
+
+
+
         }
     }
 

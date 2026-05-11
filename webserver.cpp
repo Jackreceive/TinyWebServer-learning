@@ -1,4 +1,5 @@
 #include "webserver.h"
+#include "./CGImysql/redis.h"
 
 WebServer::WebServer()
 {
@@ -90,8 +91,9 @@ void WebServer::sql_pool()
     m_connPool = connection_pool::GetInstance();
     m_connPool->init("localhost", m_user, m_passWord, m_databaseName, 3306, m_sql_num, m_close_log);
 
+    Redis::get_instance()->init("localhost",6379,"");
     //初始化数据库读取表
-    users->initmysql_result(m_connPool);
+    // users->initmysql_result(m_connPool);
 }
 
 void WebServer::thread_pool()
@@ -180,18 +182,27 @@ void WebServer::timer(int connfd, struct sockaddr_in client_address)
 void WebServer::adjust_timer(util_timer *timer)
 {
     time_t cur = time(NULL);
-    timer->expire = cur + 3 * TIMESLOT;
-    utils.m_timer_lst.adjust_timer(timer);
+    util_timer *new_timer =new util_timer;
+    new_timer->user_data=timer->user_data;
+    new_timer->cb_func=timer->cb_func;
+    new_timer->expire=cur+3*TIMESLOT;
+
+    users_timer[timer->user_data->sockfd].timer=new_timer;
+
+    utils.m_timer_lst.del_timer(timer);
+
+    utils.m_timer_lst.add_timer(new_timer);
 
     LOG_INFO("%s", "adjust timer once");
 }
 
 void WebServer::deal_timer(util_timer *timer, int sockfd)
 {
-    timer->cb_func(&users_timer[sockfd]);
     if (timer)
     {
+        timer->cb_func(&users_timer[sockfd]);
         utils.m_timer_lst.del_timer(timer);
+        users_timer[sockfd].timer=NULL;
     }
 
     LOG_INFO("close fd %d", users_timer[sockfd].sockfd);
